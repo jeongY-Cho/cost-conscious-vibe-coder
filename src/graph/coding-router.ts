@@ -1,5 +1,4 @@
 import { StateGraph, Annotation, END, START } from "@langchain/langgraph";
-import { z } from "zod";
 import { getModelForTier } from "../models/model-tiers.js";
 import { classifyRisk, selectTier } from "../routing/risk-router.js";
 import { createTerminalTools } from "../tools/terminal-tools.js";
@@ -10,20 +9,20 @@ const GraphStateAnn = Annotation.Root({
   userTask: Annotation<string>, repoSummary: Annotation<string>, relevantFiles: Annotation<string[]>,
   stage: Annotation<any>, risk: Annotation<any>, selectedModel: Annotation<any>, contextScoutOutput: Annotation<any>,
   implementationOutput: Annotation<string>, reviewOutput: Annotation<string>, testOutput: Annotation<string>,
-  failure: Annotation<any>, retryCount: Annotation<number>, finalAnswer: Annotation<string>, repoRoot: Annotation<string>,
+  failure: Annotation<any>, retryCount: Annotation<number>, finalAnswer: Annotation<string>, repoRoot: Annotation<string>, maxScoutToolCalls: Annotation<number>, modelOverrides: Annotation<any>,
 });
 
 export async function buildRouterGraph() {
   const classifyRiskNode = async (s: any) => {
-    const risk = await classifyRisk(s.userTask, s.repoSummary, s.testOutput);
+    const risk = await classifyRisk(s.userTask, s.repoSummary, s.testOutput, s.modelOverrides);
     return { ...s, stage: "context_scout", risk, selectedModel: selectTier(risk) };
   };
 
   const contextScoutNode = async (s: any) => {
     const tools = createTerminalTools(s.repoRoot);
-    const llm = getModelForTier("cheap-fast").bindTools(tools);
+    const llm = getModelForTier("cheap-fast", s.modelOverrides).bindTools(tools);
     const msg = await llm.invoke([
-      ["system", `${CONTEXT_SCOUT_SYSTEM_PROMPT} Return strict JSON matching ContextScoutOutputSchema.`],
+      ["system", `${CONTEXT_SCOUT_SYSTEM_PROMPT} Use at most ${s.maxScoutToolCalls} tool calls. Return strict JSON matching ContextScoutOutputSchema.`],
       ["human", `Task: ${s.userTask}\nRepo summary: ${s.repoSummary || "(none)"}\nReturn smallest safe context bundle.`],
     ]);
     const text = typeof msg.content === "string" ? msg.content : JSON.stringify(msg.content);
@@ -32,7 +31,7 @@ export async function buildRouterGraph() {
   };
 
   const implementationNode = async (s: any) => {
-    const llm = getModelForTier(s.selectedModel ?? "cheap-fast");
+    const llm = getModelForTier(s.selectedModel ?? "cheap-fast", s.modelOverrides);
     const msg = await llm.invoke([
       ["system", IMPLEMENTATION_SYSTEM_PROMPT],
       ["human", `Task: ${s.userTask}\nRisk: ${JSON.stringify(s.risk)}\nScout: ${JSON.stringify(s.contextScoutOutput)}`],
@@ -42,13 +41,13 @@ export async function buildRouterGraph() {
 
   const reviewNode = async (s: any) => {
     const highRisk = s.risk && (s.risk.securitySensitive || s.risk.dataMigration || s.risk.architectureChange || s.risk.userFacingCriticalPath);
-    const llm = getModelForTier(highRisk ? "frontier" : "cheap-fast");
+    const llm = getModelForTier(highRisk ? "frontier" : "cheap-fast", s.modelOverrides);
     const msg = await llm.invoke([["system", REVIEW_SYSTEM_PROMPT], ["human", s.implementationOutput]]);
     return { ...s, stage: "failure_classification", reviewOutput: msg.content as string };
   };
 
   const failureClassificationNode = async (s: any) => {
-    const llm = getModelForTier("cheap-fast").withStructuredOutput(FailureClassificationSchema);
+    const llm = getModelForTier("cheap-fast", s.modelOverrides).withStructuredOutput(FailureClassificationSchema);
     const failure = await llm.invoke([["system", "Classify review result. JSON only."], ["human", s.reviewOutput]]);
     return { ...s, failure };
   };

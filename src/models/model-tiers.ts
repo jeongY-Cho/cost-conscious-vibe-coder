@@ -1,15 +1,9 @@
 import { ChatOpenAI } from "@langchain/openai";
 import type { ModelTier } from "../schemas.js";
 
-export function chooseModel(task: {
-  securitySensitive: boolean;
-  dataMigration: boolean;
-  architectureChange: boolean;
-  userFacingCriticalPath: boolean;
-  filesTouchedEstimate: number;
-  testFailures: number;
-  followsExistingPattern: boolean;
-}): ModelTier {
+export type ModelOverrides = { cheap?: string; mid?: string; frontier?: string };
+
+export function chooseModel(task: { securitySensitive: boolean; dataMigration: boolean; architectureChange: boolean; userFacingCriticalPath: boolean; filesTouchedEstimate: number; testFailures: number; followsExistingPattern: boolean; }): ModelTier {
   let score = 0;
   if (task.securitySensitive) score += 4;
   if (task.dataMigration) score += 3;
@@ -23,13 +17,13 @@ export function chooseModel(task: {
   return "frontier";
 }
 
-export function getModelForTier(tier: ModelTier): ChatOpenAI {
-  const model =
-    tier === "cheap-fast"
-      ? process.env.CHEAP_MODEL || "gpt-5-mini"
-      : tier === "mid"
-        ? process.env.MID_MODEL || "gpt-5-mini"
-        : process.env.FRONTIER_MODEL || "gpt-5";
+export function resolveModelName(tier: ModelTier, overrides: ModelOverrides = {}): string {
+  if (tier === "cheap-fast") return overrides.cheap || process.env.CHEAP_MODEL || "gpt-5-mini";
+  if (tier === "mid") return overrides.mid || process.env.MID_MODEL || "gpt-5-mini";
+  return overrides.frontier || process.env.FRONTIER_MODEL || "gpt-5";
+}
+
+export function getModelForTier(tier: ModelTier, overrides: ModelOverrides = {}): ChatOpenAI {
   const maxTokens = tier === "cheap-fast" ? 500 : tier === "mid" ? 1200 : 2200;
-  return new ChatOpenAI({ model, temperature: 0, maxTokens });
+  return new ChatOpenAI({ model: resolveModelName(tier, overrides), temperature: 0, maxTokens });
 }

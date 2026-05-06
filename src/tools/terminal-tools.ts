@@ -51,6 +51,7 @@ export function createTerminalTools(repoRoot: string) {
       return await run(repoRoot, "rg", ["--line-number", "--glob", globPattern, "--max-count", String(maxResults), "-C", String(contextLines), ...(caseSensitive ? [] : ["-i"]), query]);
     } catch (err: any) {
       if (`${err}`.includes("ENOENT")) return "ERROR: ripgrep (rg) is not installed. Please install ripgrep.";
+      if (err?.code === 1) return "";
       return `ERROR: rg_repo failed: ${err.message ?? String(err)}`;
     }
   }, { name: "rg_repo", schema: z.object({ query: z.string(), globPattern: z.string().optional(), maxResults: z.number().int().min(1).max(200).optional(), contextLines: z.number().int().min(0).max(5).optional(), caseSensitive: z.boolean().optional() }) });
